@@ -272,6 +272,7 @@ public class StatisticNode implements Node {
     @Override
     public void increaseThreadNum() {
         curThreadNum.increment();
+        rollingCounterInMinute.addConcurrency((int)curThreadNum.sum());
     }
 
     @Override

@@ -16,6 +16,7 @@
 package com.alibaba.csp.sentinel.node;
 
 import com.alibaba.csp.sentinel.config.SentinelConfig;
+import com.alibaba.csp.sentinel.node.metric.MetricNode;
 import com.alibaba.csp.sentinel.util.TimeUtil;
 import org.junit.Assert;
 import org.junit.Test;
@@ -325,4 +326,22 @@ public class StatisticNodeTest {
     }
 
 
+
+    @Test
+    public void testMaxConcurrencyRecordedInMetrics() {
+        StatisticNode node = new StatisticNode();
+        node.increaseThreadNum();
+        node.increaseThreadNum();
+        try {
+            List<MetricNode> nodes = node.rawMetricsInMin(null);
+            int maxConcurrency = 0;
+            for (MetricNode metric : nodes) {
+                maxConcurrency = Math.max(maxConcurrency, metric.getConcurrency());
+            }
+            assertTrue("max concurrency of the second should be recorded", maxConcurrency >= 2);
+        } finally {
+            node.decreaseThreadNum();
+            node.decreaseThreadNum();
+        }
+    }
 }

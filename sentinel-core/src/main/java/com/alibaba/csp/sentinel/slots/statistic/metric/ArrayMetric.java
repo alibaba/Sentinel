@@ -201,6 +201,7 @@ public class ArrayMetric implements Metric {
         }
         node.setTimestamp(wrap.windowStart());
         node.setOccupiedPassQps(wrap.value().occupiedPass());
+        node.setConcurrency(wrap.value().concurrency());
         return node;
     }
 
@@ -244,6 +245,12 @@ public class ArrayMetric implements Metric {
         WindowWrap<MetricBucket> wrap = data.currentWindow();
         wrap.value().addPass(count);
     }
+    @Override
+    public void addConcurrency(int count) {
+        WindowWrap<MetricBucket> wrap = data.currentWindow();
+        wrap.value().addConcurrency(count);
+    }
+
 
     @Override
     public void addRT(long rt) {
