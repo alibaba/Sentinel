@@ -18,7 +18,6 @@ package com.alibaba.csp.sentinel.node;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.LongAdder;
 
 import com.alibaba.csp.sentinel.node.metric.MetricNode;
 import com.alibaba.csp.sentinel.slots.statistic.metric.ArrayMetric;
@@ -89,6 +88,8 @@ import com.alibaba.csp.sentinel.util.function.Predicate;
  */
 public class StatisticNode implements Node {
 
+    private static final int SECONDS_PER_MINUTE = 60;
+
     /**
      * Holds statistics of the recent {@code INTERVAL} milliseconds. The {@code INTERVAL} is divided into time spans
      * by given {@code sampleCount}.
@@ -100,12 +101,13 @@ public class StatisticNode implements Node {
      * Holds statistics of the recent 60 seconds. The windowLengthInMs is deliberately set to 1000 milliseconds,
      * meaning each bucket per second, in this way we can get accurate statistics of each second.
      */
-    private transient Metric rollingCounterInMinute = new ArrayMetric(60, 60 * 1000, false);
+    private transient Metric rollingCounterInMinute = new ArrayMetric(SECONDS_PER_MINUTE,
+        SECONDS_PER_MINUTE * 1000, false);
 
     /**
      * The counter for thread count.
      */
-    private LongAdder curThreadNum = new LongAdder();
+    private final ConcurrencyCounter concurrency = new ConcurrencyCounter(SECONDS_PER_MINUTE);
 
     /**
      * The last timestamp when metrics were fetched.
@@ -118,7 +120,7 @@ public class StatisticNode implements Node {
         long currentTime = TimeUtil.currentTimeMillis();
         currentTime = currentTime - currentTime % 1000;
         Map<Long, MetricNode> metrics = new ConcurrentHashMap<>();
-        List<MetricNode> nodesOfEverySecond = rollingCounterInMinute.details();
+        List<MetricNode> nodesOfEverySecond = metricsWithConcurrency(currentTime, null);
         long newLastFetchTime = lastFetchTime;
         // Iterate metrics of all resources, filter valid metrics (not-empty and up-to-date).
         for (MetricNode node : nodesOfEverySecond) {
@@ -134,7 +136,22 @@ public class StatisticNode implements Node {
 
     @Override
     public List<MetricNode> rawMetricsInMin(Predicate<Long> timePredicate) {
-        return rollingCounterInMinute.detailsOnCondition(timePredicate);
+        long now = TimeUtil.currentTimeMillis();
+        // ArrayMetric may create the next second's bucket while the snapshot is being read.
+        return metricsWithConcurrency(now, t -> t <= now && (timePredicate == null || timePredicate.test(t)));
+    }
+
+    private List<MetricNode> metricsWithConcurrency(long now, Predicate<Long> timePredicate) {
+        ConcurrencyCounter.Peaks peaks = concurrency.snapshot(now);
+        if (peaks == null) {
+            return rollingCounterInMinute.detailsOnCondition(timePredicate);
+        }
+        List<MetricNode> nodes = rollingCounterInMinute.details();
+        peaks.addTo(nodes);
+        if (timePredicate != null) {
+            nodes.removeIf(node -> !timePredicate.test(node.getTimestamp()));
+        }
+        return nodes;
     }
 
     private boolean isNodeInTime(MetricNode node, long currentTime) {
@@ -143,7 +160,8 @@ public class StatisticNode implements Node {
 
     private boolean isValidMetricNode(MetricNode node) {
         return node.getPassQps() > 0 || node.getBlockQps() > 0 || node.getSuccessQps() > 0
-            || node.getExceptionQps() > 0 || node.getRt() > 0 || node.getOccupiedPassQps() > 0;
+            || node.getExceptionQps() > 0 || node.getRt() > 0 || node.getOccupiedPassQps() > 0
+            || node.getConcurrency() > 0;
     }
 
     @Override
@@ -239,7 +257,7 @@ public class StatisticNode implements Node {
 
     @Override
     public int curThreadNum() {
-        return (int)curThreadNum.sum();
+        return concurrency.currentCount();
     }
 
     @Override
@@ -271,12 +289,12 @@ public class StatisticNode implements Node {
 
     @Override
     public void increaseThreadNum() {
-        curThreadNum.increment();
+        concurrency.add(1, TimeUtil.currentTimeMillis());
     }
 
     @Override
     public void decreaseThreadNum() {
-        curThreadNum.decrement();
+        concurrency.add(-1, TimeUtil.currentTimeMillis());
     }
 
     @Override

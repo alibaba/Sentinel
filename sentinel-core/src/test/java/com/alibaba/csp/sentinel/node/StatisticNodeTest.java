@@ -16,9 +16,11 @@
 package com.alibaba.csp.sentinel.node;
 
 import com.alibaba.csp.sentinel.config.SentinelConfig;
+import com.alibaba.csp.sentinel.node.metric.MetricNode;
+import com.alibaba.csp.sentinel.test.AbstractTimeBasedTest;
 import com.alibaba.csp.sentinel.util.TimeUtil;
-import org.junit.Assert;
 import org.junit.Test;
+import org.mockito.MockedStatic;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -27,13 +29,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.concurrent.Callable;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
@@ -43,7 +43,7 @@ import static org.junit.Assert.assertTrue;
  *
  * @author cdfive
  */
-public class StatisticNodeTest {
+public class StatisticNodeTest extends AbstractTimeBasedTest {
 
     private static final String LOG_PREFIX = "[StatisticNodeTest] ";
 
@@ -205,124 +205,134 @@ public class StatisticNodeTest {
         System.out.println(LOG_PREFIX + obj);
     }
 
-
-    /**
-     * com.alibaba.csp.sentinel.node.StatisticNode#curThreadNum using LongAdder replace the  AtomicInteger.
-     * now test the LongAdder is fast than AtomicInteger
-     * and get the right statistic or not
-     */
     @Test
-    public void testStatisticLongAdder() throws InterruptedException {
-        AtomicInteger atomicInteger = new AtomicInteger(0);
-        StatisticNode statisticNode = new StatisticNode();
-        ExecutorService bizEs1 = new ThreadPoolExecutor(THREAD_COUNT, THREAD_COUNT,
-                0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<Runnable>());
-        ExecutorService bizEs2 = new ThreadPoolExecutor(THREAD_COUNT, THREAD_COUNT,
-                0L, TimeUnit.MILLISECONDS,
-                new LinkedBlockingQueue<Runnable>());
-        int taskCount = 100;
-        for (int i = 0; i < taskCount; i++) {
-            int op = i % 2;
-            bizEs2.submit(new StatisticAtomicIntegerTask(atomicInteger, op, i));
-            bizEs1.submit(new StatisticLongAdderTask(statisticNode, op, i));
-        }
-        Thread.sleep(5000);
-
-        log("LongAdder totalCost : " + StatisticLongAdderTask.totalCost() + "ms");
-        log("AtomicInteger totalCost : " + StatisticAtomicIntegerTask.totalCost() + "ms");
-        Assert.assertEquals(statisticNode.curThreadNum(), atomicInteger.get());
-
-
-    }
-
-    private static class StatisticLongAdderTask implements Runnable {
-
-
-        private StatisticNode statisticNode;
-        /**
-         * 0 addition
-         * 1 subtraction
-         */
-        private int op;
-
-        private int taskId;
-
-        private static Map<Integer, Long> taskCostMap = new ConcurrentHashMap<>(16);
-
-
-        public StatisticLongAdderTask(StatisticNode statisticNode, int op, int taskId) {
-            this.statisticNode = statisticNode;
-            this.op = op;
-            this.taskId = taskId;
-        }
-
-        @Override
-        public void run() {
-            long startTime = System.currentTimeMillis();
-            int calCount = 100000;
-            for (int i = 0; i < calCount; i++) {
-                if (op == 0) {
-                    statisticNode.increaseThreadNum();
-                } else if (op == 1) {
-                    statisticNode.decreaseThreadNum();
-                }
+    public void testConcurrentThreadCountAndPeak() throws Exception {
+        StatisticNode node = new StatisticNode();
+        ExecutorService workers = Executors.newFixedThreadPool(THREAD_COUNT);
+        CountDownLatch entered = new CountDownLatch(THREAD_COUNT);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Future<?>> tasks = new ArrayList<>();
+        try {
+            for (int i = 0; i < THREAD_COUNT; i++) {
+                tasks.add(workers.submit(() -> {
+                    node.increaseThreadNum();
+                    try {
+                        entered.countDown();
+                        release.await();
+                    } finally {
+                        node.decreaseThreadNum();
+                    }
+                    return null;
+                }));
             }
-            long cost = System.currentTimeMillis() - startTime;
-            taskCostMap.put(taskId, cost);
-        }
-
-        public static long totalCost() {
-            long totalCost = 0;
-            for (long cost : taskCostMap.values()) {
-                totalCost += cost;
+            assertTrue(entered.await(10, TimeUnit.SECONDS));
+            assertEquals(THREAD_COUNT, node.curThreadNum());
+            assertEquals(THREAD_COUNT, node.rawMetricsInMin(null).stream()
+                .mapToInt(MetricNode::getConcurrency).max().getAsInt());
+            release.countDown();
+            for (Future<?> task : tasks) {
+                task.get(10, TimeUnit.SECONDS);
             }
-            return totalCost;
+            assertEquals(0, node.curThreadNum());
+        } finally {
+            release.countDown();
+            workers.shutdownNow();
         }
     }
 
-    private static class StatisticAtomicIntegerTask implements Runnable {
+    @Test
+    public void testConcurrencyAcrossSeconds() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            setCurrentMillis(clock, 1900L);
+            StatisticNode node = new StatisticNode();
+            node.increaseThreadNum();
+            node.increaseThreadNum();
+            node.addPassRequest(2);
+            node.decreaseThreadNum();
 
-        AtomicInteger atomicInteger;
-        /**
-         * 0 addition
-         * 1 subtraction
-         */
-        private int op;
+            setCurrentMillis(clock, 3250L);
+            Map<Long, MetricNode> beforeExit = node.metrics();
+            assertEquals(2, beforeExit.get(1000L).getConcurrency());
+            assertEquals(1, beforeExit.get(2000L).getConcurrency());
+            assertEquals(0, beforeExit.get(2000L).getPassQps());
+            assertEquals(0, beforeExit.get(2000L).getSuccessQps());
+            List<MetricNode> current = node.rawMetricsInMin(t -> t == 3000L);
+            assertEquals(1, current.size());
+            assertEquals(1, current.get(0).getConcurrency());
 
-        private int taskId;
-
-        private static Map<Integer, Long> taskCostMap = new ConcurrentHashMap<>(16);
-
-        public StatisticAtomicIntegerTask(AtomicInteger atomicInteger, int op, int taskId) {
-            this.atomicInteger = atomicInteger;
-            this.op = op;
-            this.taskId = taskId;
-        }
-
-        @Override
-        public void run() {
-            long startTime = System.currentTimeMillis();
-            int calCount = 100000;
-            for (int i = 0; i < calCount; i++) {
-                if (op == 0) {
-                    atomicInteger.incrementAndGet();
-                } else if (op == 1) {
-                    atomicInteger.decrementAndGet();
-                }
-            }
-            long cost = System.currentTimeMillis() - startTime;
-            taskCostMap.put(taskId, cost);
-        }
-
-        public static long totalCost() {
-            long totalCost = 0;
-            for (long cost : taskCostMap.values()) {
-                totalCost += cost;
-            }
-            return totalCost;
+            setCurrentMillis(clock, 4150L);
+            node.addRtAndSuccess(2250, 1);
+            node.decreaseThreadNum();
+            setCurrentMillis(clock, 6200L);
+            Map<Long, MetricNode> afterExit = node.metrics();
+            assertEquals(2, afterExit.size());
+            assertEquals(1, afterExit.get(3000L).getConcurrency());
+            assertEquals(1, afterExit.get(4000L).getConcurrency());
+            assertEquals(1, afterExit.get(4000L).getSuccessQps());
+            assertTrue(node.metrics().isEmpty());
         }
     }
 
+    @Test
+    public void testRawMetricsReadAtSecondBoundary() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            setCurrentMillis(clock, 1900L);
+            StatisticNode node = new StatisticNode();
+            node.increaseThreadNum();
+            node.addPassRequest(1);
+            clock.when(TimeUtil::currentTimeMillis).thenReturn(1999L, 2000L);
+            List<MetricNode> beforeBoundary = node.rawMetricsInMin(null);
+            assertEquals(1, beforeBoundary.size());
+            assertEquals(1000L, beforeBoundary.get(0).getTimestamp());
+            assertEquals(1, beforeBoundary.get(0).getConcurrency());
+            List<MetricNode> afterBoundary = node.rawMetricsInMin(t -> t == 2000L);
+            assertEquals(1, afterBoundary.size());
+            assertEquals(1, afterBoundary.get(0).getConcurrency());
+        }
+    }
 
+    @Test
+    public void testDelayedUpdateAfterIdlePolls() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            StatisticNode node = new StatisticNode();
+            setCurrentMillis(clock, 61000L);
+            node.metrics();
+            setCurrentMillis(clock, 83000L);
+            node.metrics();
+
+            // Simulate an entry that read the time before the last poll and updated the counter afterwards.
+            setCurrentMillis(clock, 82000L);
+            node.increaseThreadNum();
+            node.decreaseThreadNum();
+            setCurrentMillis(clock, 84000L);
+            Map<Long, MetricNode> rows = node.metrics();
+            assertEquals(1, rows.size());
+            assertEquals(1, rows.get(83000L).getConcurrency());
+        }
+    }
+
+    @Test
+    public void testConcurrencyAfterMinuteWindowRollsOver() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            setCurrentMillis(clock, 1100L);
+            StatisticNode node = new StatisticNode();
+            node.increaseThreadNum();
+            node.increaseThreadNum();
+            node.decreaseThreadNum();
+            setCurrentMillis(clock, 121200L);
+            List<MetricNode> retained = node.rawMetricsInMin(null);
+            assertEquals(60, retained.size());
+            for (MetricNode row : retained) {
+                assertTrue(row.getTimestamp() >= 62000L && row.getTimestamp() <= 121000L);
+                assertEquals(1, row.getConcurrency());
+            }
+            node.decreaseThreadNum();
+            setCurrentMillis(clock, 182200L);
+            node.addPassRequest(1);
+            setCurrentMillis(clock, 183200L);
+            Map<Long, MetricNode> rows = node.metrics();
+            assertEquals(1, rows.size());
+            assertEquals(0, rows.get(182000L).getConcurrency());
+        }
+    }
 }
