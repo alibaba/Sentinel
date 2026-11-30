@@ -17,7 +17,6 @@ package com.alibaba.csp.sentinel.slots.statistic.data;
 
 import com.alibaba.csp.sentinel.config.SentinelConfig;
 import com.alibaba.csp.sentinel.slots.statistic.MetricEvent;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 
 /**
@@ -31,7 +30,6 @@ public class MetricBucket {
     private final LongAdder[] counters;
 
     private volatile long minRt;
-    private final AtomicInteger maxConcurrency = new AtomicInteger();
 
     public MetricBucket() {
         MetricEvent[] events = MetricEvent.values();
@@ -47,7 +45,6 @@ public class MetricBucket {
             counters[event.ordinal()].reset();
             counters[event.ordinal()].add(bucket.get(event));
         }
-        this.maxConcurrency.set(bucket.concurrency());
         initMinRt();
         return this;
     }
@@ -65,7 +62,6 @@ public class MetricBucket {
         for (MetricEvent event : MetricEvent.values()) {
             counters[event.ordinal()].reset();
         }
-        this.maxConcurrency.set(0);
         initMinRt();
         return this;
     }
@@ -106,9 +102,6 @@ public class MetricBucket {
     public long success() {
         return get(MetricEvent.SUCCESS);
     }
-    public int concurrency() {
-        return maxConcurrency.get();
-    }
 
     public void addPass(int n) {
         add(MetricEvent.PASS, n);
@@ -128,9 +121,6 @@ public class MetricBucket {
 
     public void addSuccess(int n) {
         add(MetricEvent.SUCCESS, n);
-    }
-    public void addConcurrency(int n) {
-        maxConcurrency.accumulateAndGet(n, Math::max);
     }
 
     public void addRT(long rt) {

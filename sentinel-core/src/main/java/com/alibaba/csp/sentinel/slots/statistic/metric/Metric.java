@@ -128,14 +128,6 @@ public interface Metric extends DebugSupport {
      * @param n count to add
      */
     void addPass(int n);
-    /**
-     * Record the current concurrency of the bucket. The bucket keeps the maximum
-     * value seen in its time span, since concurrency is an instantaneous value.
-     *
-     * @param n current concurrency
-     */
-    void addConcurrency(int n);
-
 
     /**
      * Add given RT to current total RT.

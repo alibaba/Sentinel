@@ -117,15 +117,4 @@ public class ArrayMetricTest {
         });
         assertEquals(0, metricNodes.size());
     }
-
-    @Test
-    public void testAddConcurrencyKeepsMaximum() {
-        MetricBucket bucket = new MetricBucket();
-        bucket.addConcurrency(2);
-        bucket.addConcurrency(5);
-        bucket.addConcurrency(3);
-        assertEquals(5, bucket.concurrency());
-        bucket.reset();
-        assertEquals(0, bucket.concurrency());
-    }
 }
