@@ -136,7 +136,9 @@ public class StatisticNode implements Node {
 
     @Override
     public List<MetricNode> rawMetricsInMin(Predicate<Long> timePredicate) {
-        return metricsWithConcurrency(TimeUtil.currentTimeMillis(), timePredicate);
+        long now = TimeUtil.currentTimeMillis();
+        // ArrayMetric may create the next second's bucket while the snapshot is being read.
+        return metricsWithConcurrency(now, t -> t <= now && (timePredicate == null || timePredicate.test(t)));
     }
 
     private List<MetricNode> metricsWithConcurrency(long now, Predicate<Long> timePredicate) {

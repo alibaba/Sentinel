@@ -274,6 +274,44 @@ public class StatisticNodeTest extends AbstractTimeBasedTest {
     }
 
     @Test
+    public void testRawMetricsReadAtSecondBoundary() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            setCurrentMillis(clock, 1900L);
+            StatisticNode node = new StatisticNode();
+            node.increaseThreadNum();
+            node.addPassRequest(1);
+            clock.when(TimeUtil::currentTimeMillis).thenReturn(1999L, 2000L);
+            List<MetricNode> beforeBoundary = node.rawMetricsInMin(null);
+            assertEquals(1, beforeBoundary.size());
+            assertEquals(1000L, beforeBoundary.get(0).getTimestamp());
+            assertEquals(1, beforeBoundary.get(0).getConcurrency());
+            List<MetricNode> afterBoundary = node.rawMetricsInMin(t -> t == 2000L);
+            assertEquals(1, afterBoundary.size());
+            assertEquals(1, afterBoundary.get(0).getConcurrency());
+        }
+    }
+
+    @Test
+    public void testDelayedUpdateAfterIdlePolls() {
+        try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
+            StatisticNode node = new StatisticNode();
+            setCurrentMillis(clock, 61000L);
+            node.metrics();
+            setCurrentMillis(clock, 83000L);
+            node.metrics();
+
+            // Simulate an entry that read the time before the last poll and updated the counter afterwards.
+            setCurrentMillis(clock, 82000L);
+            node.increaseThreadNum();
+            node.decreaseThreadNum();
+            setCurrentMillis(clock, 84000L);
+            Map<Long, MetricNode> rows = node.metrics();
+            assertEquals(1, rows.size());
+            assertEquals(1, rows.get(83000L).getConcurrency());
+        }
+    }
+
+    @Test
     public void testConcurrencyAfterMinuteWindowRollsOver() {
         try (MockedStatic<TimeUtil> clock = mockTimeUtil()) {
             setCurrentMillis(clock, 1100L);

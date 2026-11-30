@@ -26,7 +26,10 @@ import com.alibaba.csp.sentinel.node.metric.MetricNode;
  */
 final class ConcurrencyCounter {
 
+    private static final long SEALED = Long.MIN_VALUE;
+
     private final int[] completedPeaks;
+    private long idleThrough;
     private long lastNonzeroSecond = -1;
     private volatile Window current = new Window(0, 0);
 
@@ -47,12 +50,13 @@ final class ConcurrencyCounter {
     }
 
     private synchronized Window advance(long second) {
+        second = Math.max(second, idleThrough);
         Window previous = current;
         if (second <= previous.second) {
             return previous;
         }
         // Seal before reading the final count and peak. A racing update will retry in the new window.
-        long counts = previous.counts.getAndUpdate(value -> value | Long.MIN_VALUE);
+        long counts = previous.counts.getAndUpdate(value -> value | SEALED);
         int active = (int)counts;
         if (peak(counts) > 0) {
             lastNonzeroSecond = active > 0 ? second - 1 : previous.second;
@@ -67,7 +71,15 @@ final class ConcurrencyCounter {
 
     /** Returns null when there are no positive peaks in the retained interval. */
     synchronized Peaks snapshot(long timeMillis) {
-        Window window = advance(timeMillis / 1000);
+        long second = timeMillis / 1000;
+        Window previous = current;
+        if (second > previous.second && lastNonzeroSecond < Math.max(0, second - completedPeaks.length + 1)
+            && (previous.counts.get() == SEALED || previous.counts.compareAndSet(0, SEALED))) {
+            // Keep an empty window sealed across polls. Reopen on the next request, even if its timestamp is stale.
+            idleThrough = Math.max(idleThrough, second);
+            return null;
+        }
+        Window window = advance(second);
         long first = Math.max(0, window.second - completedPeaks.length + 1);
         int currentPeak = peak(window.counts.get());
         if (currentPeak == 0 && lastNonzeroSecond < first) {
