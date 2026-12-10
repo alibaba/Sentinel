@@ -93,9 +93,15 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
 
     protected boolean fromCloseToOpen(double snapshotValue) {
         State prev = State.CLOSED;
+        if (currentState.get() != prev) {
+            return false;
+        }
+        // Update the retry timestamp before OPEN becomes visible. Otherwise a
+        // concurrent tryPass can observe OPEN with the stale timestamp (0 when
+        // opening for the first time) and move straight to HALF_OPEN, skipping
+        // the whole time window.
+        updateNextRetryTimestamp();
         if (currentState.compareAndSet(prev, State.OPEN)) {
-            updateNextRetryTimestamp();
-
             notifyObservers(prev, State.OPEN, snapshotValue);
             return true;
         }
@@ -131,8 +137,13 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
     }
 
     protected boolean fromHalfOpenToOpen(double snapshotValue) {
+        if (currentState.get() != State.HALF_OPEN) {
+            return false;
+        }
+        // See fromCloseToOpen: the retry timestamp must be updated before
+        // OPEN becomes visible to concurrent tryPass calls.
+        updateNextRetryTimestamp();
         if (currentState.compareAndSet(State.HALF_OPEN, State.OPEN)) {
-            updateNextRetryTimestamp();
             notifyObservers(State.HALF_OPEN, State.OPEN, snapshotValue);
             return true;
         }
