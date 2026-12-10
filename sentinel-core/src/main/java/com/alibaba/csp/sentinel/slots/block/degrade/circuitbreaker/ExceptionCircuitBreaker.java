@@ -74,16 +74,21 @@ public class ExceptionCircuitBreaker extends AbstractCircuitBreaker {
         }
         counter.getTotalCount().add(1);
 
-        handleStateChangeWhenThresholdExceeded(error);
+        handleStateChangeWhenThresholdExceeded(entry, error);
     }
 
-    private void handleStateChangeWhenThresholdExceeded(Throwable error) {
+    private void handleStateChangeWhenThresholdExceeded(Entry entry, Throwable error) {
         if (currentState.get() == State.OPEN) {
             return;
         }
-        
+
         if (currentState.get() == State.HALF_OPEN) {
-            // In detecting request
+            // Only the detecting request admitted by the OPEN -> HALF_OPEN
+            // transition decides the half-open state. A request admitted while
+            // CLOSED that completes late must not close or re-open the breaker.
+            if (!isDetectingRequest(entry)) {
+                return;
+            }
             if (error == null) {
                 fromHalfOpenToClose();
             } else {

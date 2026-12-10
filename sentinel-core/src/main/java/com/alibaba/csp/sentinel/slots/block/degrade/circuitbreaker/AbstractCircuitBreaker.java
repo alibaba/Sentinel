@@ -41,6 +41,12 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
     protected final AtomicReference<State> currentState = new AtomicReference<>(State.CLOSED);
     protected volatile long nextRetryTimestamp;
 
+    // The single detecting (probe) request admitted by the OPEN -> HALF_OPEN
+    // transition. Only its completion may decide the half-open state; a request
+    // admitted earlier (while CLOSED) that happens to complete during HALF_OPEN
+    // must not close or re-open the breaker.
+    private volatile Entry detectingEntry;
+
     public AbstractCircuitBreaker(DegradeRule rule) {
         this(rule, EventObserverRegistry.getInstance());
     }
@@ -102,10 +108,15 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
         return false;
     }
 
+    protected boolean isDetectingRequest(Entry entry) {
+        return entry != null && entry == detectingEntry;
+    }
+
     protected boolean fromOpenToHalfOpen(Context context) {
         if (currentState.compareAndSet(State.OPEN, State.HALF_OPEN)) {
-            notifyObservers(State.OPEN, State.HALF_OPEN, null);
             Entry entry = context.getCurEntry();
+            detectingEntry = entry;
+            notifyObservers(State.OPEN, State.HALF_OPEN, null);
             entry.whenTerminate(new BiConsumer<Context, Entry>() {
                 @Override
                 public void accept(Context context, Entry entry) {
@@ -114,8 +125,10 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
                     // when the request is actually blocked by upcoming rules (not only degrade rules).
                     if (entry.getBlockError() != null) {
                         // Fallback to OPEN due to detecting request is blocked
-                        currentState.compareAndSet(State.HALF_OPEN, State.OPEN);
-                        notifyObservers(State.HALF_OPEN, State.OPEN, 1.0d);
+                        if (currentState.compareAndSet(State.HALF_OPEN, State.OPEN)) {
+                            detectingEntry = null;
+                            notifyObservers(State.HALF_OPEN, State.OPEN, 1.0d);
+                        }
                     }
                 }
             });
@@ -132,6 +145,7 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
 
     protected boolean fromHalfOpenToOpen(double snapshotValue) {
         if (currentState.compareAndSet(State.HALF_OPEN, State.OPEN)) {
+            detectingEntry = null;
             updateNextRetryTimestamp();
             notifyObservers(State.HALF_OPEN, State.OPEN, snapshotValue);
             return true;
@@ -141,6 +155,7 @@ public abstract class AbstractCircuitBreaker implements CircuitBreaker {
 
     protected boolean fromHalfOpenToClose() {
         if (currentState.compareAndSet(State.HALF_OPEN, State.CLOSED)) {
+            detectingEntry = null;
             resetStat();
             notifyObservers(State.HALF_OPEN, State.CLOSED, null);
             return true;
