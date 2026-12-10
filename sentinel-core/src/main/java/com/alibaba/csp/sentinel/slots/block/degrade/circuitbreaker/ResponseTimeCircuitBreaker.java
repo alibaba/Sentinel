@@ -75,17 +75,22 @@ public class ResponseTimeCircuitBreaker extends AbstractCircuitBreaker {
         }
         counter.totalCount.add(1);
 
-        handleStateChangeWhenThresholdExceeded(rt);
+        handleStateChangeWhenThresholdExceeded(entry, rt);
     }
 
-    private void handleStateChangeWhenThresholdExceeded(long rt) {
+    private void handleStateChangeWhenThresholdExceeded(Entry entry, long rt) {
         if (currentState.get() == State.OPEN) {
             return;
         }
-        
+
         if (currentState.get() == State.HALF_OPEN) {
-            // In detecting request
+            // Only the detecting request admitted by the OPEN -> HALF_OPEN
+            // transition decides the half-open state. A request admitted while
+            // CLOSED that completes late must not close or re-open the breaker.
             // TODO: improve logic for half-open recovery
+            if (!isDetectingRequest(entry)) {
+                return;
+            }
             if (rt > maxAllowedRt) {
                 fromHalfOpenToOpen(1.0d);
             } else {
