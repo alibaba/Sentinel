@@ -199,10 +199,10 @@ public class MetricSearcher {
         }
         long beginSecond = beginTime / 1000;
         FileInputStream in = new FileInputStream(idxFileName);
-        in.getChannel().position(offsetInIndex);
         DataInputStream indexIn = new DataInputStream(in);
         long offset;
         try {
+            in.getChannel().position(offsetInIndex);
             long second;
             lastPosition.offsetInIndex = in.getChannel().position();
             while ((second = indexIn.readLong()) < beginSecond) {
@@ -221,3 +221,4 @@ public class MetricSearcher {
         }
     }
 }
+
