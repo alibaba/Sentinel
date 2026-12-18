@@ -100,7 +100,11 @@ public class FileInJarReadableDataSource<T> extends AbstractDataSource<String, T
                 throw new IllegalStateException(String.format("Size of file <%s> exceeds the bufSize (%d): %d",
                     jarFile.getName(), buf.length, inputStream.available()));
             }
-            int len = inputStream.read(buf);
+            int len = 0;
+            int count;
+            while ((count = inputStream.read(buf, len, buf.length - len)) > 0) {
+                len += count;
+            }
             return new String(buf, 0, len, charset);
         }
     }
