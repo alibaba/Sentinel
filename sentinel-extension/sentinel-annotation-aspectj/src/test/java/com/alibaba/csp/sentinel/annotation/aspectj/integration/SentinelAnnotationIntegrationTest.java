@@ -59,6 +59,14 @@ public class SentinelAnnotationIntegrationTest extends AbstractJUnit4SpringConte
     }
 
     @Test
+    public void testVarargsBlockHandler() {
+        assertThat(fooService.lookup("a", "b")).isEqualTo("[a, b]");
+        FlowRuleManager.loadRules(Collections.singletonList(new FlowRule("lookup").setCount(0)));
+        assertThat(fooService.lookup("a", "b")).isEqualTo("Blocked: [a, b]");
+        assertThat(fooService.lookup()).isEqualTo("Blocked: []");
+    }
+
+    @Test
     public void testForeignBlockHandlerClass() throws Exception {
         assertThat(fooService.random()).isNotEqualTo(FooUtil.BLOCK_FLAG);
         String resourceName = MethodUtil.resolveMethodName(FooService.class.getDeclaredMethod("random"));

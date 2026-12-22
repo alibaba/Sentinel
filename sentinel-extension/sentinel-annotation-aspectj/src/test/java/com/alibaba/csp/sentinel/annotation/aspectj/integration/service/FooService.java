@@ -21,6 +21,7 @@ import com.alibaba.csp.sentinel.slots.block.degrade.DegradeException;
 
 import org.springframework.stereotype.Service;
 
+import java.util.Arrays;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
@@ -86,6 +87,15 @@ public class FooService {
             throw new IllegalArgumentException();
         }
         return "Hello for " + i;
+    }
+
+    @SentinelResource(value = "lookup", blockHandler = "lookupBlocked")
+    public String lookup(String... ids) {
+        return Arrays.toString(ids);
+    }
+
+    public String lookupBlocked(String[] ids, BlockException ex) {
+        return "Blocked: " + Arrays.toString(ids);
     }
 
     public String fooBlockHandler(int i, BlockException ex) {
