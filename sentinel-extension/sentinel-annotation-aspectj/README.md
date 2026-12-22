@@ -37,6 +37,27 @@ public String defaultFallback(Throwable t) {
 }
 ```
 
+### Block handlers for varargs methods
+
+Keep the varargs parameter on the resource method. In the block handler, use the
+equivalent array type so that `BlockException` can come last. Java requires a
+varargs parameter to be the last parameter in a method declaration.
+
+```java
+@SentinelResource(value = "lookup", blockHandler = "lookupBlocked")
+public String lookup(String... ids) {
+    return Arrays.toString(ids);
+}
+
+public String lookupBlocked(String[] ids, BlockException ex) {
+    return "Blocked: " + Arrays.toString(ids);
+}
+```
+
+If Sentinel blocks `lookup("a", "b")`, the handler receives both IDs in one
+`String[]`, followed by the exception. A blocked call to `lookup()` passes an
+empty array.
+
 ## Configuration
 
 ### AspectJ
