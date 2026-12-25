@@ -20,6 +20,7 @@ import com.alibaba.csp.sentinel.util.AssertUtil;
 import com.alibaba.csp.sentinel.util.StringUtil;
 
 import java.io.File;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
@@ -332,7 +333,7 @@ public final class SentinelConfig {
     }
 
     private static String toEnvKey(/*@NotBlank*/ String propKey) {
-        return propKey.toUpperCase().replace('.', '_');
+        return propKey.toUpperCase(Locale.ROOT).replace('.', '_');
     }
     /**
      * Whether use context classloader via config parameter
