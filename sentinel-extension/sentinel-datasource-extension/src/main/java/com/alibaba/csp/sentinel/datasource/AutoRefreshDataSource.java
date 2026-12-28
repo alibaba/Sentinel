@@ -40,16 +40,29 @@ public abstract class AutoRefreshDataSource<S, T> extends AbstractDataSource<S, 
     }
 
     public AutoRefreshDataSource(Converter<S, T> configParser, final long recommendRefreshMs) {
+        this(configParser, recommendRefreshMs, true);
+    }
+
+    AutoRefreshDataSource(Converter<S, T> configParser, long recommendRefreshMs, boolean startTimer) {
         super(configParser);
         if (recommendRefreshMs <= 0) {
             throw new IllegalArgumentException("recommendRefreshMs must > 0, but " + recommendRefreshMs + " get");
         }
         this.recommendRefreshMs = recommendRefreshMs;
-        startTimerService();
+        if (startTimer) {
+            startTimerService();
+        }
+    }
+
+    static void startTimerService(AutoRefreshDataSource<?, ?> dataSource) {
+        dataSource.startTimerService();
     }
 
     @SuppressWarnings("PMD.ThreadPoolCreationRule")
     private void startTimerService() {
+        if (service != null) {
+            return;
+        }
         service = Executors.newScheduledThreadPool(1,
             new NamedThreadFactory("sentinel-datasource-auto-refresh-task", true));
         service.scheduleAtFixedRate(new Runnable() {

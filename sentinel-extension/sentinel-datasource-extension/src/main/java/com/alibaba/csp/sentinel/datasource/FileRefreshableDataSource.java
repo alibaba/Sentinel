@@ -76,7 +76,7 @@ public class FileRefreshableDataSource<T> extends AutoRefreshDataSource<String, 
 
     public FileRefreshableDataSource(File file, Converter<String, T> configParser, long recommendRefreshMs, int bufSize,
                                      Charset charset) throws FileNotFoundException {
-        super(configParser, recommendRefreshMs);
+        super(configParser, recommendRefreshMs, false);
         if (bufSize <= 0 || bufSize > MAX_SIZE) {
             throw new IllegalArgumentException("bufSize must between (0, " + MAX_SIZE + "], but " + bufSize + " get");
         }
@@ -92,6 +92,10 @@ public class FileRefreshableDataSource<T> extends AutoRefreshDataSource<String, 
         // If the file does not exist, the last modified will be 0.
         this.lastModified = file.lastModified();
         firstLoad();
+        // A subclass may close the data source during the first load.
+        if (buf != null) {
+            AutoRefreshDataSource.startTimerService(this);
+        }
     }
 
     private void firstLoad() {
