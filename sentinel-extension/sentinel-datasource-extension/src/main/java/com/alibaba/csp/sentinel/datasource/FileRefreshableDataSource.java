@@ -91,9 +91,11 @@ public class FileRefreshableDataSource<T> extends AutoRefreshDataSource<String, 
         this.charset = charset;
         // If the file does not exist, the last modified will be 0.
         this.lastModified = file.lastModified();
-        // Start refreshing only after validation and file initialization have completed.
-        AutoRefreshDataSource.startTimerService(this);
         firstLoad();
+        // A subclass may close the data source during the first load.
+        if (buf != null) {
+            AutoRefreshDataSource.startTimerService(this);
+        }
     }
 
     private void firstLoad() {

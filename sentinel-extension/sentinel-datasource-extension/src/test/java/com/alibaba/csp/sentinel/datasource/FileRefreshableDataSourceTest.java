@@ -23,6 +23,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.alibaba.csp.sentinel.property.PropertyListener;
 import org.junit.Rule;
@@ -54,41 +55,57 @@ public class FileRefreshableDataSourceTest {
             // The refresh thread inherits this group from the constructor thread.
             return group.enumerate(new Thread[2], false);
         });
-        Thread constructor = new Thread(group, construction, "file-data-source-constructor");
-        constructor.setDaemon(true);
-        constructor.start();
-
         assertEquals("Only the constructor thread should be present", 1,
-            construction.get(10, TimeUnit.SECONDS).intValue());
+            runInThreadGroup(group, construction).intValue());
     }
 
     @Test
-    public void testLoadsFileAndRefreshesProperty() throws Exception {
-        File file = temporaryFolder.newFile();
-        Files.write(file.toPath(), "initial".getBytes(StandardCharsets.UTF_8));
-        long initialLastModified = file.lastModified();
-        FileRefreshableDataSource<String> dataSource = new FileRefreshableDataSource<>(file, source -> source,
-            10, 1024, StandardCharsets.UTF_8);
-        try {
-            BlockingQueue<String> values = new LinkedBlockingQueue<>();
-            dataSource.getProperty().addListener(new PropertyListener<String>() {
+    public void testRefreshesFileChangedDuringFirstLoad() throws Exception {
+        File configFile = temporaryFolder.newFile();
+        Files.write(configFile.toPath(), "initial".getBytes(StandardCharsets.UTF_8));
+        long initialLastModified = configFile.lastModified();
+        ThreadGroup group = new ThreadGroup("file-refresh-first-load-test");
+        AtomicInteger threadsDuringFirstLoad = new AtomicInteger();
+        BlockingQueue<String> appliedValues = new LinkedBlockingQueue<>();
+        FutureTask<FileRefreshableDataSource<String>> construction = new FutureTask<>(() ->
+            new FileRefreshableDataSource<String>(configFile, source -> source, 10, 1024, StandardCharsets.UTF_8) {
                 @Override
-                public void configLoad(String value) {
-                    values.add(value);
-                }
+                public String loadConfig() throws Exception {
+                    String value = super.loadConfig();
+                    if ("initial".equals(value)) {
+                        threadsDuringFirstLoad.set(group.enumerate(new Thread[2], false));
+                        getProperty().addListener(new PropertyListener<String>() {
+                            @Override
+                            public void configLoad(String value) {
+                            }
 
-                @Override
-                public void configUpdate(String value) {
-                    values.add(value);
+                            @Override
+                            public void configUpdate(String value) {
+                                appliedValues.add(value);
+                            }
+                        });
+                        Files.write(configFile.toPath(), "updated".getBytes(StandardCharsets.UTF_8));
+                        Files.setLastModifiedTime(configFile.toPath(),
+                            FileTime.fromMillis(initialLastModified - 60_000));
+                    }
+                    return value;
                 }
             });
-            assertEquals("initial", values.poll());
-
-            Files.write(file.toPath(), "updated".getBytes(StandardCharsets.UTF_8));
-            Files.setLastModifiedTime(file.toPath(), FileTime.fromMillis(initialLastModified - 60_000));
-            assertEquals("updated", values.poll(10, TimeUnit.SECONDS));
+        FileRefreshableDataSource<String> dataSource = runInThreadGroup(group, construction);
+        try {
+            assertEquals("Only the constructor thread should be present during the first load", 1,
+                threadsDuringFirstLoad.get());
+            assertEquals("initial", appliedValues.poll());
+            assertEquals("updated", appliedValues.poll(10, TimeUnit.SECONDS));
         } finally {
             dataSource.close();
         }
+    }
+
+    private <T> T runInThreadGroup(ThreadGroup group, FutureTask<T> task) throws Exception {
+        Thread constructor = new Thread(group, task, "file-data-source-constructor");
+        constructor.setDaemon(true);
+        constructor.start();
+        return task.get(10, TimeUnit.SECONDS);
     }
 }
